@@ -125,9 +125,8 @@ class Perception:
 
     # ── the models ──
     def _load(self) -> None:
-        mp = _import_mediapipe()
-        BaseOptions = mp.tasks.python.BaseOptions
-        vision = mp.tasks.python.vision
+        _import_mediapipe()
+        from mediapipe.tasks.python import BaseOptions, vision
         self._gest = vision.GestureRecognizer.create_from_options(vision.GestureRecognizerOptions(
             base_options=BaseOptions(model_asset_path=str(MODELS / "gesture_recognizer.task")), num_hands=2,
             min_hand_detection_confidence=0.5))
