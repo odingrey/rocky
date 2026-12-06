@@ -32,7 +32,7 @@ jobs:
       - name: Install system libs & Python dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends \
-            espeak-ng libgl1 libglib2.0-0 libportaudio2
+            espeak-ng libegl1 libgl1 libgles2 libglib2.0-0 libportaudio2
           python -m pip install --upgrade pip
           pip install -r server/requirements.txt pytest
 
