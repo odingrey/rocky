@@ -73,6 +73,34 @@ def ensure_models() -> None:
         tmp.replace(path)
 
 
+def _import_mediapipe():
+    """Import mediapipe safely on headless Linux where sounddevice/PortAudio has no audio server."""
+    import sys
+    import types
+
+    if "mediapipe" in sys.modules:
+        return sys.modules["mediapipe"]
+    if "sounddevice" in sys.modules:
+        import mediapipe as mp
+        return mp
+    try:
+        import mediapipe as mp
+        return mp
+    except Exception as first_err:
+        if "PortAudio" not in type(first_err).__name__ and "PortAudio" not in str(first_err):
+            raise
+        for k in [m for m in sys.modules if m == "mediapipe" or m.startswith("mediapipe.") or m == "sounddevice"]:
+            sys.modules.pop(k, None)
+        stub = types.ModuleType("sounddevice")
+        sys.modules["sounddevice"] = stub
+        try:
+            import mediapipe as mp
+            return mp
+        finally:
+            if sys.modules.get("sounddevice") is stub:
+                sys.modules.pop("sounddevice", None)
+
+
 class Perception:
     def __init__(self, eyes, on_gesture: Callable[[str], None] | None = None) -> None:
         self.eyes = eyes
@@ -97,7 +125,9 @@ class Perception:
 
     # ── the models ──
     def _load(self) -> None:
-        from mediapipe.tasks.python import BaseOptions, vision
+        mp = _import_mediapipe()
+        BaseOptions = mp.tasks.python.BaseOptions
+        vision = mp.tasks.python.vision
         self._gest = vision.GestureRecognizer.create_from_options(vision.GestureRecognizerOptions(
             base_options=BaseOptions(model_asset_path=str(MODELS / "gesture_recognizer.task")), num_hands=2,
             min_hand_detection_confidence=0.5))
@@ -134,7 +164,7 @@ class Perception:
                     warned = True
 
     def _look(self, img, at: float, cv2) -> None:
-        import mediapipe as mp
+        mp = _import_mediapipe()
         h, w = img.shape[:2]
         now = time.time()
         awake = self.awake()
