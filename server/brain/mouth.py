@@ -44,6 +44,36 @@ def fish_available() -> bool:
     return bool(config.TTS_VOICE_ID and os.environ.get("FISH_AUDIO_API_KEY"))
 
 
+def openai_tts_available() -> bool:
+    return bool(config.TTS_BASE_URL)
+
+
+def _openai_tts_stream(text: str) -> Iterator[bytes]:
+    """OpenAI-compatible /audio/speech (e.g. Kokoro-FastAPI) resampled to 16 kHz mono s16le PCM."""
+    url = f"{config.TTS_BASE_URL.rstrip('/')}/audio/speech"
+    body = json.dumps(
+        {
+            "model": config.TTS_OPENAI_MODEL,
+            "input": text,
+            "voice": config.TTS_OPENAI_VOICE,
+            "response_format": "wav",
+            "speed": config.TTS_SPEED,
+        }
+    ).encode()
+    api_key = config.TTS_API_KEY or "not-needed"
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+    ctx = ssl.create_default_context(cafile=certifi.where()) if url.lower().startswith("https://") else None
+    with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
+        wav_bytes = resp.read()
+    pcm = _wav_to_pcm16k(wav_bytes)
+    for i in range(0, len(pcm), 4096):
+        yield pcm[i:i + 4096]
+
+
 _MARKUP = re.compile(r"[*_`#~<>\[\]{}|\\]")
 _EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]")
 
@@ -285,8 +315,13 @@ class Leveler:
         # Read once per reply, so the console's sliders apply from the next one.
         self.level = config.TTS_LEVEL
         self.ceiling = config.TTS_PEAK
+        voice_key = (
+            f"openai:{config.TTS_OPENAI_VOICE}/{config.TTS_OPENAI_MODEL}"
+            if openai_tts_available()
+            else f"{config.TTS_VOICE_ID}/{config.TTS_MODEL}"
+        )
         self.eq = Equalizer(config.TTS_HIGHPASS_HZ, config.TTS_PRESENCE_DB, auto=config.TTS_AUTO_PRESENCE,
-                            voice=f"{config.TTS_VOICE_ID}/{config.TTS_MODEL}")
+                            voice=voice_key)
         self.env = 0.0      # loudness estimate; 0 = nothing heard yet
         self.gain = 1.0
         self.cone_limit = config.TTS_CONE_LIMIT
@@ -400,7 +435,13 @@ def _wav_to_pcm16k(wav_bytes: bytes) -> bytes:
     """Any WAV → 16 kHz mono s16le, whatever rate/channels/width it came in."""
     with wave.open(io.BytesIO(wav_bytes)) as w:
         rate, channels, width = w.getframerate(), w.getnchannels(), w.getsampwidth()
-        frames = w.readframes(w.getnframes())
+        # Streaming WAV responses (e.g. Kokoro-FastAPI) set RIFF/data sizes to 0xFFFFFFFF.
+        frame_bytes = max(1, channels * width)
+        max_frames = max(0, len(wav_bytes) // frame_bytes)
+        frames = w.readframes(min(w.getnframes(), max_frames))
+    rem = len(frames) % frame_bytes
+    if rem:
+        frames = frames[:-rem]
     if width == 2:
         samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768
     elif width == 1:
@@ -460,11 +501,12 @@ def _synthesize_builtin(text: str) -> bytes:
 
 def stream(text: str, leveler: Leveler | None = None) -> Iterator[bytes]:
     """Rocky's words as 16 kHz mono s16le PCM chunks, yielded as they're made.
-    Fish Audio when it's set up and reachable, else the computer's own voice
-    (all at once). Loudness is steadied by `leveler` (a fresh one if none is
-    given). A saved copy goes to debug/tts/ when DEBUG_SAVE_TTS is on."""
+    OpenAI-compatible TTS (e.g. Kokoro) when TTS_BASE_URL is set, else Fish Audio
+    when set up and reachable, else the computer's own voice (all at once).
+    Loudness is steadied by `leveler` (a fresh one if none is given). A saved
+    copy goes to debug/tts/ when DEBUG_SAVE_TTS is on."""
     acting = config.TTS_ACTING
-    plain = clean_for_tts(without_cues(text))   # the built-in voice would read cues out
+    plain = clean_for_tts(without_cues(text))   # built-in and OpenAI TTS voices read cues aloud
     text = clean_for_acting(text) if acting else plain
     if not text:
         return
@@ -473,8 +515,19 @@ def stream(text: str, leveler: Leveler | None = None) -> Iterator[bytes]:
     complete = False
     try:
         chunks: Iterator[bytes] | None = None
+        backend = "tts"
         first = b""
-        if fish_available():
+        if openai_tts_available():
+            backend = "openai tts"
+            if plain:
+                try:
+                    chunks = _openai_tts_stream(plain)
+                    first = next(chunks, b"")
+                except Exception as e:  # unreachable, HTTP error, bad WAV... still speak
+                    print(f"(openai tts failed, using the built-in voice: {e})")
+                    chunks = None
+        elif fish_available():
+            backend = "fish audio"
             try:
                 chunks = _fish_stream(text)
                 first = next(chunks, b"")
@@ -498,7 +551,7 @@ def stream(text: str, leveler: Leveler | None = None) -> Iterator[bytes]:
                     parts.append(chunk)
                     yield chunk
             except Exception as e:  # dropped mid-stream: say what we have
-                print(f"(fish audio stream cut short: {e})")
+                print(f"({backend} stream cut short: {e})")
         tail = leveler.flush()
         if tail:
             parts.append(tail)
@@ -540,8 +593,11 @@ def play(pcm: bytes) -> None:
     if not pcm:
         return
     if sys.platform != "darwin":
-        import sounddevice as sd
-        sd.play(np.frombuffer(pcm, dtype=np.int16), SAMPLE_RATE, blocking=True)
+        try:
+            import sounddevice as sd
+            sd.play(np.frombuffer(pcm, dtype=np.int16), SAMPLE_RATE, blocking=True)
+        except Exception as e:
+            print(f"(local speaker unavailable: {e})")
         return
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         path = f.name

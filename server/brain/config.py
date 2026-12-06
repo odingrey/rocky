@@ -88,6 +88,15 @@ TTS_MODEL = ""    # Fish's model (its `model` header): "" = Fish's default, "dra
 TTS_ACTING = False  # the voice model performs [directions] and <whisper>...</whisper> (Drama 3), so they're kept in
 TTS_TEMPERATURE = 0.4
 TTS_TOP_P = 0.6
+
+# Optional local OpenAI-compatible TTS endpoint (e.g. Kokoro-FastAPI: http://kokoro-tts:8880/v1).
+# Empty = disabled (uses Fish Audio if FISH_AUDIO_API_KEY is set, else built-in OS voice).
+TTS_BASE_URL = (os.environ.get("TTS_BASE_URL") or "").strip().rstrip("/")
+TTS_API_KEY = (os.environ.get("TTS_API_KEY") or "").strip()
+TTS_OPENAI_MODEL = (os.environ.get("TTS_OPENAI_MODEL") or "kokoro").strip()
+TTS_OPENAI_VOICE = (os.environ.get("TTS_OPENAI_VOICE") or "am_michael").strip()
+TTS_SPEED = float(os.environ.get("TTS_SPEED") or "1.0")
+TTS_NATIVE_RATE = int(os.environ.get("TTS_NATIVE_RATE") or "24000")
 REPLY_MAX_SENTENCES = 3
 TTS_LEVEL = 0.12
 TTS_HIGHPASS_HZ = 300.0

@@ -350,6 +350,9 @@ class Ears:
         device_missing says which one was wanted."""
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
+        if config.MIC_SOURCE == "robot":
+            self.device_name = "no Mac mic"
+            return self.device_name
         self._open_wanted()
         return self.device_name
 
@@ -377,9 +380,8 @@ class Ears:
         try:
             import sounddevice as sd
 
-            # Open every input the device has (a USB interface often has two) and mix them,
-            # so it doesn't matter which jack the mic is plugged into.
-            channels = max(1, int(sd.query_devices(device, "input")["max_input_channels"]))
+            # Open up to 2 channels (PipeWire virtual devices can advertise 128 in, which crashes libspa).
+            channels = min(2, max(1, int(sd.query_devices(device, "input")["max_input_channels"])))
             stream = sd.InputStream(
                 samplerate=SAMPLE_RATE,
                 channels=channels,

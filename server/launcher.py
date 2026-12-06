@@ -37,10 +37,23 @@ LAUNCH_ENV = dict(os.environ)
 from brain import characters, config, faces, settings  # noqa: E402  (all standard-library only)
 
 PORT = int(os.environ.get("ROCKY_DASHBOARD_PORT", "8766"))
-BIND = "127.0.0.1"
+BIND = os.environ.get("ROCKY_DASHBOARD_BIND", "127.0.0.1").strip() or "127.0.0.1"
 BRAIN_PORT = config.LIVE_VIEW_PORT
 PAGE = HERE / "brain" / "dashboard.html"
-LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def _allowed_hosts(raw: str = "") -> tuple[str, ...]:
+    base = ["localhost", "127.0.0.1", "::1"]
+    for item in raw.split(","):
+        host = item.strip().strip("[]").lower()
+        if ":" in host and host.count(":") == 1:
+            host = host.rsplit(":", 1)[0]
+        if host and host not in base:
+            base.append(host)
+    return tuple(base)
+
+
+LOCAL_HOSTS = _allowed_hosts(os.environ.get("ROCKY_ALLOWED_HOSTS", ""))
 
 
 def brain_python() -> str:
@@ -493,7 +506,8 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     srv = ThreadingHTTPServer((BIND, PORT), Handler)
     srv.daemon_threads = True
-    print(f"{config.ROBOT_NAME} dashboard: http://localhost:{PORT}/  (this computer only)")
+    scope = "this computer only" if BIND == "127.0.0.1" else f"allowed hosts: {', '.join(LOCAL_HOSTS)}"
+    print(f"{config.ROBOT_NAME} dashboard: http://{BIND}:{PORT}/  ({scope})")
     if os.environ.get("ROCKY_START_BRAIN") == "1":
         brain.start()
     try:

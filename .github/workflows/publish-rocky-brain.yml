@@ -1,0 +1,82 @@
+name: Publish rocky-brain image
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "server/**"
+      - "Dockerfile"
+      - ".github/workflows/publish-rocky-brain.yml"
+  schedule:
+    # Weekly rebuild to pick up Python/Debian base-image security patches
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: publish-rocky-brain-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install system libs & Python dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+            espeak-ng libgl1 libglib2.0-0 libportaudio2
+          python -m pip install --upgrade pip
+          pip install -r server/requirements.txt pytest
+
+      - name: Run brain server tests
+        working-directory: server
+        run: python -m pytest -v tests/
+
+  build-and-push:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

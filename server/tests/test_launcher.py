@@ -74,5 +74,43 @@ class RestartTests(unittest.TestCase):
         self.assertEqual(len(FakeProc.started), 1)
 
 
+class AllowedHostsTests(unittest.TestCase):
+    def _call_get(self, host_header: str, allowed: tuple[str, ...]) -> int:
+        import http.client
+        from http.server import ThreadingHTTPServer
+
+        with mock.patch.object(launcher, "LOCAL_HOSTS", allowed):
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), launcher.Handler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.handle_request, daemon=True)
+            t.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn.putrequest("GET", "/launcher/state", skip_host=True)
+                conn.putheader("Host", host_header)
+                conn.endheaders()
+                resp = conn.getresponse()
+                resp.read()
+                conn.close()
+                return resp.status
+            finally:
+                t.join(timeout=2)
+                srv.server_close()
+
+    def test_allowed_hosts_parser(self):
+        hosts = launcher._allowed_hosts("203.0.113.10, Robot.Example.COM:8766 , ")
+        self.assertIn("localhost", hosts)
+        self.assertIn("127.0.0.1", hosts)
+        self.assertIn("::1", hosts)
+        self.assertIn("203.0.113.10", hosts)
+        self.assertIn("robot.example.com", hosts)
+
+    def test_allowed_host_returns_200_and_unlisted_returns_403(self):
+        allowed = launcher._allowed_hosts("203.0.113.10,robot.example.com")
+        self.assertEqual(self._call_get("203.0.113.10:8766", allowed), 200)
+        self.assertEqual(self._call_get("robot.example.com:8766", allowed), 200)
+        self.assertEqual(self._call_get("evil.example.com:8766", allowed), 403)
+
+
 if __name__ == "__main__":
     unittest.main()
