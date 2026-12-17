@@ -55,6 +55,18 @@ MODEL = os.environ.get("LLM_MODEL") or "anthropic/claude-haiku-5.5"
 # option; without it a question with a picture can come back empty); other providers get nothing.
 LLM_REASONING = False
 
+# Optional external agent bridge (OpenAI-compatible /v1/chat/completions, e.g. a local home-assistant agent).
+# Configured via server/.env (see .env.example). Disabled when AGENT_BASE_URL is empty.
+AGENT_BASE_URL = os.environ.get("AGENT_BASE_URL") or ""
+AGENT_MODEL = os.environ.get("AGENT_MODEL") or "hermes-agent"
+AGENT_TOOL_NAME = os.environ.get("AGENT_TOOL_NAME") or "ask_assistant"
+AGENT_DISPLAY_NAME = os.environ.get("AGENT_DISPLAY_NAME") or ""
+AGENT_TIMEOUT = float(os.environ.get("AGENT_TIMEOUT") or "45.0")
+AGENT_READ_ONLY_SECURITY = (
+    os.environ.get("AGENT_READ_ONLY_SECURITY", "1").strip().lower() not in ("0", "false", "no", "off")
+)
+AGENT_MAX_CHARS = int(os.environ.get("AGENT_MAX_CHARS") or "800")
+
 # WebSocket port the robot connects to.
 PORT = 8765
 

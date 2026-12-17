@@ -46,7 +46,7 @@ import time
 
 import websockets
 
-from . import computer, config, decisions, drawing, faces, mouth, personality, pictionary, settings
+from . import agent_bridge, computer, config, decisions, drawing, faces, mouth, personality, pictionary, settings
 from . import focus as focus_mode
 from . import watch as watch_mode
 from .body import Body
@@ -792,6 +792,7 @@ ABILITIES = {
     "pictionary": _sync(pictionary_ability),
     "focus_mode": _sync(focus_ability),
     "watch_for": _sync(watch_ability),
+    agent_bridge.tool_name(): agent_bridge.action,
     # the computer abilities (computer.py) are plain functions: no event loop, nothing sent to the robot
     **{name: (lambda fn: lambda args: (fn(args), None))(fn) for name, fn in computer.ACTIONS.items()},
 }
@@ -1851,6 +1852,8 @@ async def main() -> None:
           f"dashboard on :8766 adds settings and a Start button)")
     if not os.environ.get("ROBOT_TOKEN"):
         print("WARNING: ROBOT_TOKEN is not set in server/.env — the robot will be refused")
+    if agent_bridge.available():
+        print(f"agent bridge: {agent_bridge.tool_name()} enabled")
     global tracker, brain, main_loop, perception, body, dancer
     apply_settings(settings.load())
     loop = asyncio.get_running_loop()
@@ -1858,7 +1861,8 @@ async def main() -> None:
     brain = RobotBrain(
         ABILITIES, quick=computer.QUICK,
         extra_tools=lambda: computer.tools(computer.controller) + (
-            [focus_mode.TOOL, watch_mode.TOOL] if decisions.available() else []),   # both need the Decisions API
+            [focus_mode.TOOL, watch_mode.TOOL] if decisions.available() else []) + (
+            [agent_bridge.tool_schema()] if agent_bridge.available() else []),   # external assistant bridge
         # Pictionary: he never names the drawing up now, and says nothing before checking a guess (he'd guess the
         # result, or the answer)
         unsayable=lambda sentence: game.playing and pictionary.names(game.secret, sentence),
